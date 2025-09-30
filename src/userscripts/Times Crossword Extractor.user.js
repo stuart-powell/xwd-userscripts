@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Times Crossword Extractor
 // @namespace    xwd-snitch
-// @version      0.4.0
+// @version      0.4.1
 // @description  Extract grid, clues, and answers from The Times crossword page
 // @match        https://www.thetimes.com/*
 // @match        https://www.thetimes.co.uk/*
@@ -295,12 +295,12 @@
     function buildBlogHtml(meta, across, down) {
       // Normalise title
       let cleanTitle = meta.title || '';
-      cleanTitle = cleanTitle.replace(/^Times\s+/, '');  // strips a leading "Times "
+      cleanTitle = cleanTitle.replace(/^Times\s+Quick/, 'Quick');  // strips a leading "Times " for the Quick
 
       const blogTitle = `<p>${cleanTitle} ${meta.number}${meta.setter ? ` by ${meta.setter}` : ''}</p>`;
 
-      const solverTime = `<p>Time: ${meta.timer}<span style="color:#ff0000;"> <== check this is correct</span></p>`;
-      const introA = `<p><span style="color:#ff0000;">Cut title above and paste into post title. Delete this paragraph and add your introduction here</span></p>`;
+      const solverTime = `<p>Time: ${meta.timer}&nbsp;<span style="color:#ff0000;"><== check this is correct</span></p>`;
+      const introA = `<p>&nbsp;<span style="color:#ff0000;">Cut title above and paste into post title. Delete this paragraph and add your introduction here</span>&nbsp;</p>`;
       const introB = `<p>Definitions <u><span style="color:#071ff7;"><i><b>underlined in bold italics</b></i></span></u>, (<i><b>Abc</b></i>)* indicating anagram of Abc, <strike>deletions</strike> and [] other indicators.</p>`;
 
     return `<!-- BEGIN crossword blog skeleton -->
