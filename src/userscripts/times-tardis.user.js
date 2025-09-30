@@ -1,15 +1,14 @@
 // ==UserScript==
-// @name         Times TARDIS Feeds Scanner (adaptive only)
+// @name         Times TARDIS Feeds Scanner (restricted)
 // @namespace    xwd-snitch
-// @version      1.0.0
-// @description  Adaptive date-by-date finder for Times puzzles via the feeds API; no page extraction.
-// @match        https://www.thetimes.com/*
-// @match        https://www.thetimes.co.uk/*
-// @match        https://feeds.thetimes.com/*
+// @version      1.1.1
+// @description  Find Times puzzle feed URLs (runs only on feeds pages)
+// @match        https://feeds.thetimes.com/puzzles*
 // @run-at       document-idle
 // @grant        GM_setClipboard
 // @grant        GM_download
 // ==/UserScript==
+
 
 (() => {
   'use strict';
@@ -28,21 +27,45 @@
   const addDays = (d, days) => new Date(d.getTime() + days*86400000);
   const isSunday = d => d.getUTCDay() === 0;
 
-  // ---------- UI (bottom-left) ----------
-  function mountUI() {
+  // ---------- UI (collapsed toggle + panel) ----------
+  function mountToggle() {
+    if (document.getElementById('tardis-toggle')) return;
+    const btn = document.createElement('button');
+    btn.id = 'tardis-toggle';
+    Object.assign(btn.style, {
+      position: 'fixed', left: '18px', bottom: '18px', zIndex: 2147483647,
+      padding: '10px 14px', borderRadius: '12px', border: '1px solid #888',
+      background: '#0e63f1', color: '#fff', font: '12px system-ui,Segoe UI,Roboto,sans-serif',
+      cursor: 'pointer', boxShadow: '0 2px 10px rgba(0,0,0,.18)'
+    });
+    btn.textContent = 'TARDIS';
+    btn.addEventListener('click', () => {
+      const panel = document.getElementById('tardis-feeds-panel');
+      if (!panel) return;
+      const hidden = panel.style.display === 'none';
+      panel.style.display = hidden ? 'block' : 'none';
+    });
+    document.body.appendChild(btn);
+  }
+
+  function mountPanel() {
     if (document.getElementById('tardis-feeds-panel')) return;
 
     const panel = document.createElement('div');
     panel.id = 'tardis-feeds-panel';
     Object.assign(panel.style, {
-      position: 'fixed', left: '18px', bottom: '18px', zIndex: 2147483647,
+      position: 'fixed', left: '18px', bottom: '66px', zIndex: 2147483647,
       background: '#fff', border: '1px solid #999', borderRadius: '12px',
       font: '12px/1.3 system-ui,-apple-system,Segoe UI,Roboto,sans-serif',
-      boxShadow: '0 2px 10px rgba(0,0,0,.18)', padding: '10px', width: '320px'
+      boxShadow: '0 2px 10px rgba(0,0,0,.18)', padding: '10px', width: '340px',
+      display: 'none' // start collapsed
     });
 
     panel.innerHTML = `
-      <div style="font-weight:600;margin-bottom:6px;">Times TARDIS Feeds Scanner</div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <div style="font-weight:600;">Times TARDIS Feeds Scanner</div>
+        <button id="tf-close" title="Collapse" style="border:1px solid #bbb;background:#f5f5f5;border-radius:8px;padding:4px 8px;cursor:pointer;">Close</button>
+      </div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
         <label style="display:flex;flex-direction:column;gap:4px;">
@@ -64,16 +87,35 @@
           </select>
         </label>
         <label style="display:flex;flex-direction:column;gap:4px;">
-          <span>Polite delay (ms)</span>
-          <input id="tf-delay" type="number" min="0" value="10" style="padding:6px;border:1px solid #bbb;border-radius:8px;">
+          <span>Probes concurrency</span>
+          <input id="tf-conc" type="number" min="1" max="10" value="6" style="padding:6px;border:1px solid #bbb;border-radius:8px;">
+        </label>
+      </div>
+      
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+        <label style="display:flex;flex-direction:column;gap:4px;">
+          <span>Start ID</span>
+          <input id="tf-initial-id" type="number" value="73900"
+                 style="padding:6px;border:1px solid #bbb;border-radius:8px;">
+        </label>
+        <label style="display:flex;flex-direction:column;gap:4px;">
+          <span>First search length</span>
+          <input id="tf-first-range" type="number" value="400"
+                 style="padding:6px;border:1px solid #bbb;border-radius:8px;">
         </label>
       </div>
 
-      <div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
-          <input id="tf-skip-sun" type="checkbox" checked>
-          <span>Skip Sundays</span>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+        <label style="display:flex;flex-direction:column;gap:4px;">
+          <span>Polite delay (ms)</span>
+          <input id="tf-delay" type="number" min="0" value="10" style="padding:6px;border:1px solid #bbb;border-radius:8px;">
         </label>
+        <div style="display:flex;align-items:center;gap:10px;">
+          <label style="display:flex;align-items:center;gap:6px;cursor:pointer;margin-top:22px;">
+            <input id="tf-skip-sun" type="checkbox" checked>
+            <span>Skip Sundays</span>
+          </label>
+        </div>
       </div>
 
       <div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
@@ -90,6 +132,7 @@
 
     document.body.appendChild(panel);
 
+    $('#tf-close').addEventListener('click', () => { panel.style.display = 'none'; });
     $('#tf-scan').addEventListener('click', onScanFeeds);
     $('#tf-stop').addEventListener('click', () => { stopFlag = true; setStatus('Stopping…'); });
     $('#tf-copy').addEventListener('click', copyList);
@@ -102,12 +145,10 @@
 
   const cfg = {
     baseUrl: 'https://feeds.thetimes.com/puzzles/sp/', // + type + ymd + id + '/'
-    initialId: 73900,      // starting guess for first day
-    firstRange: 400,       // breadth on first day when no lastHit
-    narrowBack: 10,        // on subsequent days: start a bit before lastHit
-    narrowCount: 30,       // scan forward this many
-    widenStep: 30,         // expand left/right if not found in the narrow pass
-    widenMax: 30           // total widening limit per side
+    initialId: 73900,   // first-day starting guess
+    firstRange: 400,    // breadth on the first day (no lastHit)
+    narrowBack: 10,     // subsequent days: start a bit before lastHit
+    narrowCount: 30     // and scan forward this many (no widen)
   };
 
   const found = []; // {ymd, id, url}
@@ -119,7 +160,6 @@
     box.appendChild(div); box.scrollTop = box.scrollHeight;
   }
 
-  // HEAD/GET to test if a feed entry exists
   async function feedExists(url, politeMs) {
     try {
       const r = await fetch(url, { method: 'GET', credentials: 'include', cache: 'no-store' });
@@ -131,35 +171,45 @@
     }
   }
 
-  async function scanWindow(ymd, type, startId, count, politeMs) {
+  // Concurrent scan for [startId, startId+count)
+  async function scanWindowConcurrent(ymd, type, startId, count, politeMs, conc) {
     const base = `${cfg.baseUrl}${type}/${ymd}/`;
     const end = startId + count;
-    for (let id = Math.max(1, startId); id < end; id++) {
-      const url = `${base}${id}/`;
-      if (await feedExists(url, politeMs)) return { id, url };
-      if (stopFlag) return null;
-    }
-    return null;
+    let nextId = Math.max(1, startId);
+    let result = null;
+    let active = 0;
+
+    const worker = async () => {
+      active++;
+      try {
+        while (!result && !stopFlag) {
+          const id = nextId++;
+          if (id >= end) break;
+          const url = `${base}${id}/`;
+          const ok = await feedExists(url, politeMs);
+          if (ok) { result = { id, url }; break; }
+        }
+      } finally {
+        active--;
+      }
+    };
+
+    const workers = [];
+    const slots = Math.max(1, Math.min(conc|0 || 1, 10));
+    for (let i = 0; i < slots; i++) workers.push(worker());
+    while (active > 0) await Promise.allSettled(workers);
+
+    return result;
   }
 
-  async function findForDate(ymd, type, lastHitId, politeMs) {
+  async function findForDate(ymd, type, lastHitId, politeMs, conc) {
     if (lastHitId) {
-      // try tight window around previous day’s hit
+      // Narrow-only pass; if not found, return null (no widening)
       const start = Math.max(1, lastHitId - cfg.narrowBack);
-      const hit = await scanWindow(ymd, type, start, cfg.narrowCount + cfg.narrowBack, politeMs);
-      if (hit || stopFlag) return hit;
-
-      // widen left/right in steps
-      for (let w = cfg.widenStep; w <= cfg.widenMax; w += cfg.widenStep) {
-        const L = await scanWindow(ymd, type, Math.max(1, lastHitId - (cfg.narrowBack + w)), cfg.widenStep, politeMs);
-        if (L || stopFlag) return L;
-        const R = await scanWindow(ymd, type, lastHitId + cfg.narrowCount + (w - cfg.widenStep), cfg.widenStep, politeMs);
-        if (R || stopFlag) return R;
-      }
-      return null;
+      return await scanWindowConcurrent(ymd, type, start, cfg.narrowCount + cfg.narrowBack, politeMs, conc);
     }
-    // first day: wide probe
-    return await scanWindow(ymd, type, cfg.initialId, cfg.firstRange, politeMs);
+    // First day: wide probe only
+    return await scanWindowConcurrent(ymd, type, cfg.initialId, cfg.firstRange, politeMs, conc);
   }
 
   async function onScanFeeds() {
@@ -172,6 +222,14 @@
     const type = $('#tf-type').value;
     const skipSun = $('#tf-skip-sun').checked;
     const polite = Math.max(0, +$('#tf-delay').value || 0);
+    const conc = Math.max(1, Math.min(+$('#tf-conc').value || 1, 10));
+
+    const initialId   = +$('#tf-initial-id').value || cfg.initialId;
+    const firstRange  = +$('#tf-first-range').value || cfg.firstRange;
+
+    // Pass these into findForDate or override cfg for this run:
+    cfg.initialId  = initialId;
+    cfg.firstRange = firstRange;
 
     const start = ymdToDate(from);
     const end   = ymdToDate(to);
@@ -180,14 +238,14 @@
       return;
     }
 
-    setStatus('Scanning feeds… (adaptive)');
+    setStatus('Scanning feeds… (adaptive narrow, concurrent)');
     let lastHitId = null, dayCount = 0, hitCount = 0;
 
     for (let d = start; d <= end && !stopFlag; d = addDays(d, 1)) {
       if (skipSun && isSunday(d)) continue;
       const ymd = dateToYmd(d);
       setStatus(`Scanning ${ymd}…`);
-      const hit = await findForDate(ymd, type, lastHitId, polite);
+      const hit = await findForDate(ymd, type, lastHitId, polite, conc);
       if (stopFlag) break;
       dayCount++;
       if (hit) {
@@ -196,13 +254,13 @@
         hitCount++;
         addLine(`✔ ${ymd}  → ${hit.url}`);
       } else {
-        addLine(`✖ ${ymd}  (not found in window)`);
+        addLine(`✖ ${ymd}  (no hit in narrow window)`);
       }
     }
     setStatus(stopFlag ? 'Stopped.' : `Done. Days scanned: ${dayCount}. Hits: ${hitCount}.`);
   }
 
-  // ---------- export helpers (no extraction) ----------
+  // ---------- export helpers ----------
   function copyList() {
     if (!found.length) { setStatus('Nothing to copy. Run Scan first.'); return; }
     const text = found.map(x => x.url).join('\n');
@@ -235,7 +293,6 @@
     if (typeof GM_download === 'function') {
       GM_download({ url, name: filename, saveAs: false });
     } else {
-      // fallback
       const a = document.createElement('a');
       a.href = url; a.download = filename; a.style.display = 'none';
       document.body.appendChild(a); a.click(); a.remove();
@@ -243,5 +300,9 @@
   }
 
   // ---------- boot ----------
-  (function init() { if (document.body) mountUI(); })();
+  (function init() {
+    if (!document.body) return;
+    mountToggle();
+    mountPanel();
+  })();
 })();
